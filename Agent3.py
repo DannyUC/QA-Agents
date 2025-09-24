@@ -1,10 +1,7 @@
 import os
 import json
-import re
-from dotenv import load_dotenv
 from openai import OpenAI
-from copy import deepcopy
-
+from dotenv import load_dotenv
 # ---------------- Config ----------------
 load_dotenv()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
@@ -13,158 +10,77 @@ if not OPENAI_API_KEY:
 
 client = OpenAI(api_key=OPENAI_API_KEY)
 
-PARSED_API_FILE = "parsed_api_petstore3.json"
-TESTS_FOLDER = "playwright_tests_petstore"
-FIXED_FOLDER = "playwright_tests_fixed_petstore"
-os.makedirs(FIXED_FOLDER, exist_ok=True)
+PARSED_API_FILE = "parsed_api_petstore3.json"   # Fișierul generat de Agentul 2
+TESTS_FOLDER = "playwright_tests_petstore"     # Folder cu testele generate de Agentul 2
+OUTPUT_FOLDER = "playwright_tests_with_hints"  # Folder unde salvăm fișierele cu comentarii
+
+os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
 # ---------------- Helpers ----------------
 def load_parsed_api():
+    """Încarcă fișierul parsed_api.json"""
     with open(PARSED_API_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
-def find_endpoint_schema(parsed_api, method, path):
+def get_request_body_schema(parsed_api, method, path):
+    """Returnează schema requestBody pentru un endpoint, dacă există"""
     for ep in parsed_api:
         if ep["method"].upper() == method.upper() and ep["path"] == path:
-            if ep.get("requestBody"):
-                return ep["requestBody"]
-            for param in ep.get("parameters", []):
-                if param.get("in") == "body" and param.get("schema"):
-                    return param["schema"]
+            return ep.get("requestBody", {})
     return {}
 
-def extract_describe_and_tests(content):
-    describe_match = re.search(r"test\.describe\(['\"](.*?)['\"].*?\{(.*)\}\);", content, re.DOTALL)
-    if not describe_match:
-        return None, []
-    header = describe_match.group(1)
-    body_content = describe_match.group(2)
-    test_blocks = re.findall(r"(test\(['\"].*?\{.*?\}\s*\);)", body_content, re.DOTALL)
-    return header, test_blocks
+def generate_test_hints(test_file_content, parsed_api):
+    """Trimite conținutul testului și schema către OpenAI pentru a genera comentarii"""
+    prompt = f"""
+You are a QA assistant.
 
-def generate_base_body(schema):
-    """Construiește un body valid minimal bazat pe schema JSON"""
-    body = {}
-    for k, v in schema.get("properties", {}).items():
-        typ = v.get("type", "string")
-        if typ == "string":
-            body[k] = v.get("example", "string_example")
-        elif typ == "integer":
-            body[k] = v.get("example", 1)
-        elif typ == "number":
-            body[k] = v.get("example", 1.0)
-        elif typ == "boolean":
-            body[k] = True
-        elif typ == "object":
-            body[k] = {}
-        elif typ == "array":
-            body[k] = []
-        else:
-            body[k] = None
-    return body
+I will give you a TypeScript Playwright test file and the parsed API JSON.
+Your task:
 
-def parse_test_title_for_action(title):
-    """Identifică acțiunea negativă din titlu"""
-    title = title.lower()
-    if "missing" in title:
-        return "remove"
-    elif "null" in title:
-        return "nullify"
-    elif "empty" in title:
-        return "empty"
-    elif "string instead of integer" in title:
-        return "wrong_type"
-    elif "float instead of integer" in title:
-        return "wrong_type_float"
-    elif "negative integer" in title:
-        return "negative_int"
-    else:
-        return "none"
+1. Identify all test.describe and test blocks.
+2. For each test:
+   - Insert comments inside the async block showing the expected request body structure and required fields.
+   - Use this format (do NOT generate values, only type/format/required):
+     // Hint: Use a request body as follows:
+     //   fieldName: type (format: ..., required/optional)
+   - Add a comment about expected status code for positive/negative tests.
+3. Do NOT modify imports, test structure, or async syntax.
+4. Do NOT generate any explanatory text or markdown code fences.
+5. For negative tests, indicate which fields are missing or invalid based on the test title.
 
-def apply_action_to_body(body, schema, action, field):
-    """Aplică modificarea negativă la body conform testului"""
-    new_body = deepcopy(body)
-    if action == "remove":
-        new_body.pop(field, None)
-    elif action == "nullify":
-        new_body[field] = None
-    elif action == "empty":
-        new_body[field] = "" if schema["properties"][field].get("type") == "string" else 0
-    elif action == "wrong_type":
-        typ = schema["properties"][field]["type"]
-        if typ == "integer":
-            new_body[field] = "invalid_string"
-        elif typ == "string":
-            new_body[field] = 12345
-    elif action == "wrong_type_float":
-        new_body[field] = 1.5
-    elif action == "negative_int":
-        new_body[field] = -1
-    return new_body
+Test file content:
+{test_file_content}
+
+Parsed API JSON:
+{json.dumps(parsed_api, indent=2)}
+
+Return ONLY the full TypeScript file with comments inserted as described.
+"""
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0,
+        max_tokens=10000
+    )
+    return response.choices[0].message.content.strip()
 
 def process_test_file(file_path, parsed_api):
+    """Procesează un fișier .spec.ts și generează comentarii folosind OpenAI"""
     with open(file_path, "r", encoding="utf-8") as f:
         content = f.read()
 
-    header, test_blocks = extract_describe_and_tests(content)
-    if not header:
-        print(f"⚠️ No test.describe in {file_path}")
-        return
+    corrected_content = generate_test_hints(content, parsed_api)
 
-    method_path_match = re.match(r"(\w+)\s+(.*)", header)
-    if not method_path_match:
-        print(f"⚠️ Invalid header in {file_path}: {header}")
-        return
-    method, path = method_path_match.group(1), method_path_match.group(2)
+    output_file_path = os.path.join(OUTPUT_FOLDER, os.path.basename(file_path))
+    with open(output_file_path, "w", encoding="utf-8") as f:
+        f.write(corrected_content)
 
-    schema = find_endpoint_schema(parsed_api, method, path)
-    if not schema:
-        print(f"⚠️ No schema found for {method} {path}")
-        return
-
-    fixed_tests = []
-    for test_block in test_blocks:
-        title_match = re.search(r"test\(['\"](.*?)['\"]", test_block)
-        title = title_match.group(1) if title_match else "Unnamed Test"
-
-        base_body = generate_base_body(schema)
-        action = parse_test_title_for_action(title)
-
-        # Determinăm ce câmp trebuie modificat din titlu (simplu heuristic)
-        field = None
-        for f in schema.get("properties", {}):
-            if f.lower() in title.lower():
-                field = f
-                break
-
-        if field and action != "none":
-            body = apply_action_to_body(base_body, schema, action, field)
-        else:
-            body = base_body
-
-        body_str = f"const body = {json.dumps(body, indent=2)};"
-
-        # Introducem body-ul corect în test
-        test_block_fixed = re.sub(
-            r"(async\s*\(\{\s*\}\)\s*=>\s*\{)",
-            r"\1\n  " + body_str,
-            test_block,
-            flags=re.DOTALL
-        )
-
-        fixed_tests.append(test_block_fixed)
-
-    fixed_content = f"test.describe('{header}', () => {{\n\n" + "\n\n".join(fixed_tests) + "\n\n});"
-    file_name = os.path.basename(file_path)
-    fixed_file_path = os.path.join(FIXED_FOLDER, file_name)
-    with open(fixed_file_path, "w", encoding="utf-8") as f:
-        f.write(fixed_content)
-
-    print(f"✅ Fixed tests written to {fixed_file_path}")
+    print(f"✅ Hints added to {output_file_path}")
 
 # ---------------- Main ----------------
 if __name__ == "__main__":
     parsed_api = load_parsed_api()
+
     for root, _, files in os.walk(TESTS_FOLDER):
         for file in files:
             if file.endswith(".spec.ts"):

@@ -10,35 +10,35 @@ test.describe('POST /pet/{petId}/uploadImage', () => {
     // TODO: Add request and assertions here
   });
 
-  test('Verify 'petId' is not provided in the request', async ({ }) => {
+  test('Verify petId is not provided in the request', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' is null in the request', async ({ }) => {
+  test('Verify petId is null in the request', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' is an integer instead of a string', async ({ }) => {
+  test('Verify petId is an integer instead of a string', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' exceeds maximum length', async ({ }) => {
+  test('Verify petId exceeds maximum length', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' is below minimum length', async ({ }) => {
+  test('Verify petId is below minimum length', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' contains special characters', async ({ }) => {
+  test('Verify petId contains special characters', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' is in an incorrect format', async ({ }) => {
+  test('Verify petId is in an incorrect format', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
-  test('Verify 'petId' is not a required field', async ({ }) => {
+  test('Verify petId is not a required field', async ({ }) => {
     // TODO: Add request with invalid petId
   });
 
